@@ -1,5 +1,14 @@
 # FEATURES_LOG — Notice (news.muttercorp.com.br)
 
+
+## 2026-11-27 — Decodificação de entidades HTML em títulos e resumos
+
+- Títulos/resumos de RSS (ex.: MyAnimeList) chegavam com entidades cruas. `toPlainText` só decodificava quando havia tags HTML, então texto puro ficava ilegível no site.
+- `src/utils/plainText.js` agora decodifica entidades nomeadas, decimais e hexadecimais em até 5 passadas, remove tags e normaliza espaços; usado na ingestão (título + hash), no scraper RSS e na resposta da API.
+- Script `scripts/sanitize-html-entities.js` higienizou os registros já gravados e atualizou o `content_hash`.
+- Backup: /root/backups/notice-api/html-entities-20261127-082359/ (arquivos, dump do banco, .next anterior).
+- Frontend (news.muttercorp.com.br): `src/lib/htmlText.ts` + `normalizeArticle` na camada de API, para não voltar a vazar na UI/feeds.
+
 Log completo também em frontend/FEATURES_LOG.md.
 
 ## 2026-11-24 — Categoria Animes + One Piece / spoilers (branch `feature/animes`)

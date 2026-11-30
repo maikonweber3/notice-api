@@ -1,6 +1,6 @@
 import { XMLParser } from "fast-xml-parser";
 import { httpClient } from "../httpClient.js";
-import { toPlainTextOrNull } from "../utils/plainText.js";
+import { sanitizePlainText, toPlainTextOrNull } from "../utils/plainText.js";
 import { config } from "../config.js";
 
 const parser = new XMLParser({
@@ -47,7 +47,7 @@ export async function scrapeRss(feedUrl) {
   const rssResults = channelItems.map((item) => ({
     sourceType: "rss",
     source: feedUrl,
-    title: pickText(item?.title),
+    title: sanitizePlainText(pickText(item?.title)),
     link: pickText(item?.link),
     summary: toPlainTextOrNull(pickText(item?.description), { maxLength: 500 }),
     publishedAt: toIsoDate(item?.pubDate),
@@ -60,7 +60,7 @@ export async function scrapeRss(feedUrl) {
     return {
       sourceType: "rss",
       source: feedUrl,
-      title: pickText(entry?.title),
+      title: sanitizePlainText(pickText(entry?.title)),
       link: pickText(firstHref),
       summary: toPlainTextOrNull(
         pickText(entry?.summary) || pickText(entry?.content),

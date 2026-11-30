@@ -1,11 +1,13 @@
 import { pool } from "../db/pool.js";
-import { toPlainTextOrNull } from "../utils/plainText.js";
+import { sanitizePlainText, toPlainTextOrNull } from "../utils/plainText.js";
 import { annotateAnimeFlags, ONE_PIECE_REGEX, SPOILER_REGEX } from "../utils/animeTopics.js";
 
 function sanitizeArticle(row) {
   if (!row) return row;
+  const title = sanitizePlainText(row.title) || row.title;
   return annotateAnimeFlags({
     ...row,
+    title,
     summary: toPlainTextOrNull(row.summary, { maxLength: 500 }),
     body: null,
     bodyGeneratedAt: null,

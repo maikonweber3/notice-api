@@ -4,7 +4,7 @@ import { computeArticleHash } from "../utils/hash.js";
 import { insertArticles } from "../repositories/articlesRepository.js";
 import { deactivateSources, listSources, upsertSources } from "../repositories/sourcesRepository.js";
 import { defaultSources, retiredSources } from "../sources/catalog.js";
-import { toPlainTextOrNull } from "../utils/plainText.js";
+import { sanitizePlainText, toPlainTextOrNull } from "../utils/plainText.js";
 import { runArticleCleanup } from "./cleanupService.js";
 
 export async function ensureDefaultSources() {
@@ -34,13 +34,13 @@ export async function runIngestion({ category } = {}) {
         sourceName: source.name,
         sourceUrl: source.sourceUrl,
         category: source.category,
-        title: item.title,
+        title: sanitizePlainText(item.title) || item.title,
         url: item.link || null,
         summary: toPlainTextOrNull(item.summary, { maxLength: 500 }),
         publishedAt: item.publishedAt || null,
         collectedAt: item.collectedAt,
         contentHash: computeArticleHash({
-          title: item.title,
+          title: sanitizePlainText(item.title) || item.title,
           link: item.link || "",
           sourceUrl: source.sourceUrl,
           category: source.category,
