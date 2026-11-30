@@ -1,5 +1,6 @@
 import { pool } from "../db/pool.js";
 import { sanitizePlainText, toPlainTextOrNull } from "../utils/plainText.js";
+import { extractKeywords } from "../utils/relatedKeywords.js";
 import { annotateAnimeFlags, ONE_PIECE_REGEX, SPOILER_REGEX } from "../utils/animeTopics.js";
 
 function sanitizeArticle(row) {
@@ -389,4 +390,154 @@ export async function getStats() {
     byCategory: byCategory.rows,
     bySource: bySource.rows,
   };
+}
+
+/**
+ * Notícias relacionadas: ranking por palavras do título ponderadas por raridade
+ * (IDF) sobre um índice em memória das notícias dos últimos 30 dias
+ * (~3k títulos, recarregado a cada 5 min; sem migration). Prioriza a mesma
+ * categoria e completa com as mais novas da categoria quando há poucos matches.
+ */
+const RELATED_INDEX_TTL_MS = 5 * 60 * 1000;
+let relatedIndex = null;
+let relatedIndexLoading = null;
+
+async function loadRelatedIndex(maxAgeDays = 30) {
+  const result = await pool.query(
+    `
+    SELECT id, category, title, COALESCE(published_at, collected_at) AS ts
+    FROM articles
+    WHERE COALESCE(published_at, collected_at) >= NOW() - ($1::text || ' days')::interval
+  `,
+    [maxAgeDays],
+  );
+  const docs = [];
+  const df = new Map();
+  for (const row of result.rows) {
+    const title = sanitizePlainText(row.title) || row.title || "";
+    const words = new Set(extractKeywords(title, 40));
+    for (const w of words) df.set(w, (df.get(w) || 0) + 1);
+    docs.push({
+      id: Number(row.id),
+      category: row.category,
+      titleKey: title.toLowerCase(),
+      ts: new Date(row.ts).getTime(),
+      words,
+    });
+  }
+  return { at: Date.now(), docs, df, n: docs.length };
+}
+
+async function getRelatedIndex() {
+  if (relatedIndex && Date.now() - relatedIndex.at < RELATED_INDEX_TTL_MS) {
+    return relatedIndex;
+  }
+  if (!relatedIndexLoading) {
+    relatedIndexLoading = loadRelatedIndex()
+      .then((idx) => {
+        relatedIndex = idx;
+        return idx;
+      })
+      .finally(() => {
+        relatedIndexLoading = null;
+      });
+  }
+  // Serve o índice antigo enquanto recarrega, se houver
+  return relatedIndex || relatedIndexLoading;
+}
+
+const RELATED_SELECT = `
+      id,
+      source_type AS "sourceType",
+      source_name AS "sourceName",
+      source_url AS "sourceUrl",
+      category,
+      title,
+      url,
+      summary,
+      body,
+      body_generated_at AS "bodyGeneratedAt",
+      published_at AS "publishedAt",
+      collected_at AS "collectedAt"`;
+
+export async function findRelatedArticles(id, { limit = 6 } = {}) {
+  const base = await pool.query(
+    `SELECT id, category, title FROM articles WHERE id = $1`,
+    [id],
+  );
+  const article = base.rows[0];
+  if (!article) return null;
+  const articleId = Number(article.id);
+
+  const title = sanitizePlainText(article.title) || article.title || "";
+  const keywords = extractKeywords(title, 20);
+  const index = await getRelatedIndex();
+  const idf = (w) => Math.log(1 + index.n / (index.df.get(w) || 1));
+  const minScore = Math.log(1 + index.n / 8);
+
+  const seenTitles = new Set([title.toLowerCase()]);
+  const scored = [];
+  if (keywords.length > 0) {
+    for (const doc of index.docs) {
+      if (doc.id === articleId) continue;
+      let score = 0;
+      let hits = 0;
+      let rareHit = false;
+      for (const w of keywords) {
+        if (!doc.words.has(w)) continue;
+        hits += 1;
+        score += idf(w);
+        if ((index.df.get(w) || 0) <= 8 && w.length >= 6) rareHit = true;
+      }
+      // 2+ palavras com peso suficiente, ou 1 palavra rara (nome próprio etc.)
+      if ((hits >= 2 && score >= minScore) || (hits === 1 && rareHit)) {
+        if (doc.category === article.category) score *= 1.15;
+        scored.push({ doc, score });
+      }
+    }
+    scored.sort((a, b) => b.score - a.score || b.doc.ts - a.doc.ts);
+  }
+
+  const pickedIds = [];
+  for (const { doc } of scored) {
+    if (seenTitles.has(doc.titleKey)) continue;
+    seenTitles.add(doc.titleKey);
+    pickedIds.push(doc.id);
+    if (pickedIds.length >= limit) break;
+  }
+
+  let topicRows = [];
+  if (pickedIds.length > 0) {
+    const r = await pool.query(
+      `SELECT ${RELATED_SELECT} FROM articles WHERE id = ANY($1::bigint[])`,
+      [pickedIds],
+    );
+    const byId = new Map(r.rows.map((row) => [Number(row.id), row]));
+    topicRows = pickedIds.map((pid) => byId.get(pid)).filter(Boolean);
+  }
+  const items = topicRows.map((row) => ({ ...sanitizeArticle(row), relatedBy: "topic" }));
+
+  if (items.length < limit) {
+    const exclude = [articleId, ...items.map((r) => Number(r.id))];
+    const fill = await pool.query(
+      `
+      SELECT ${RELATED_SELECT}
+      FROM articles
+      WHERE category = $1 AND NOT (id = ANY($2::bigint[]))
+      ORDER BY COALESCE(published_at, collected_at) DESC
+      LIMIT $3
+    `,
+      [article.category, exclude, (limit - items.length) * 2],
+    );
+    for (const row of fill.rows) {
+      const clean = sanitizeArticle(row);
+      const key = (clean.title || "").toLowerCase();
+      if (seenTitles.has(key)) continue;
+      seenTitles.add(key);
+      items.push({ ...clean, relatedBy: "category" });
+      if (items.length >= limit) break;
+    }
+  }
+
+  return { articleId, keywords, items };
 }

@@ -1,6 +1,7 @@
 import {
   findArticles,
   getArticleById,
+  findRelatedArticles,
   getStats,
 } from "../repositories/articlesRepository.js";
 import { listSources } from "../repositories/sourcesRepository.js";
@@ -175,6 +176,34 @@ export async function registerRoutes(app) {
       return { message: "Not found" };
     }
     return item;
+  });
+
+  app.get("/articles/:id/related", {
+    schema: {
+      tags: ["Articles"],
+      description:
+        "Notícias relacionadas (mesmo assunto por palavras do título; completa com a mesma categoria)",
+      params: {
+        type: "object",
+        required: ["id"],
+        properties: { id: { type: "number" } },
+      },
+      querystring: {
+        type: "object",
+        properties: {
+          limit: { type: "number", minimum: 1, maximum: 20 },
+        },
+      },
+    },
+  }, async (request, reply) => {
+    const limit = Math.min(Math.max(Number(request.query.limit || 6), 1), 20);
+    const result = await findRelatedArticles(request.params.id, { limit });
+    if (!result) {
+      reply.code(404);
+      return { message: "Not found" };
+    }
+    reply.header("Cache-Control", "public, max-age=300");
+    return result;
   });
 
   app.get("/stats", {
