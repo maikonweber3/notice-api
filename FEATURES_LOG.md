@@ -11,6 +11,7 @@
 - **Rollback**
   - Código: `cd /apps/production/notice-api && git checkout 8ec217b && pm2 restart notice-api notice-worker --update-env && pm2 save`
   - Dados (restaura título/resumo das linhas afetadas): no container `iputa-postgres`, reimportar `/root/backups/notice-api/fffd-articles-20261202-213635.csv` sobre essas linhas (não usa-lo como dump completo do banco).
+- **Merge** (2026-12-02, America/Sao_Paulo): `fix/feed-charset` integrada por fast-forward na `master` (`4fe6584`). A branch `fix/feed-charset` foi mantida no remoto. A cópia de produção passou a apontar para a `master` no mesmo commit (sem rebuild nem restart: árvore idêntica à que já rodava).
 
 ## 2026-11-30 — Notícias relacionadas / "Leia também" (branch `feature/related-news`, API `741c1af`, frontend `cfb7f58`)
 - API: `GET /articles/:id/related?limit=6` (máx. 20) — retorna `{ articleId, keywords, items[] }`, cada item com `relatedBy: "topic" | "category"`.
