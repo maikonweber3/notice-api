@@ -1,5 +1,17 @@
 # FEATURES_LOG — Notice (news.muttercorp.com.br)
 
+## 2026-12-02 — Busca melhor em título e resumo (branch `feat/better-search`)
+- A busca deixa de usar só `title ILIKE` e passa a consultar **título + resumo**, ignorando acentos (`unaccent`), com stemming em português (`tsvector`) e tolerância a erro de digitação (`pg_trgm`, similaridade ≥ 0,6, mesma letra inicial e diferença de tamanho ≤ 2). Tokens curtos como `gta` ou `f1` entram por contenção; stopwords (`de`, `para`, etc.) são ignorados.
+- Ranking por relevância (peso maior no título) e recência (meia-vida de 14 dias). Com `searchScope=all`, a busca cobre todas as categorias; `boostCategory` só dá um bônus, não filtra. A API anterior (`category` + `q` sem `searchScope`) continua restrita à categoria.
+- Migration `011_article_search.sql`: extensões `unaccent` e `pg_trgm`, função `immutable_unaccent`, colunas geradas `search_text` e `search_tsv`, índices GIN (trigram e FTS). `pg_trgm` já estava instalado.
+- Arquivos: `src/utils/articleSearch.js`, `findArticles` em `src/repositories/articlesRepository.js`, query `q` / `searchScope` / `boostCategory` em `src/api/routes.js`.
+- Frontend (repo noticia-api, mesma branch): placeholder “Buscar notícias…”, destaque do termo (`<mark class="search-hit">`), estado vazio amigável e busca em todas as categorias a partir da caixa do feed.
+- Backup antes da migration: `/root/backups/notice-api/notice_api-YYYYMMDD-HHMMSS.dump` (preenchido no deploy).
+- **Rollback**
+  - Código: voltar a produção para `master` / `main` (ou o commit anterior ao deploy) e `pm2 restart notice-api notice-frontend --update-env && pm2 save`.
+  - Banco (só se precisar desfazer a migration): no container `iputa-postgres`, `DROP INDEX IF EXISTS idx_articles_search_text_trgm, idx_articles_search_tsv; ALTER TABLE articles DROP COLUMN IF EXISTS search_text, DROP COLUMN IF EXISTS search_tsv; DROP FUNCTION IF EXISTS public.immutable_unaccent(text); DELETE FROM schema_migrations WHERE filename = '011_article_search.sql';` — não remover `pg_trgm` (já existia). `unaccent` pode ser removida se nada mais a usar. Restaurar o dump só em último caso.
+
+
 ## 2026-12-02 — Charset dos feeds ISO-8859-1 / windows-1252 (branch `fix/feed-charset`)
 - Causa: o `httpClient` (axios 1.16, `responseEncoding` utf-8) decodificava o corpo do feed como UTF-8 e ignorava o `Content-Type` e o prólogo XML. Bytes Latin-1 viravam U+FFFD no banco (ex.: "bilhões" → "bilh�es", "eleição" → "elei��o") e o texto original se perdia.
 - Fontes afetadas: Folha Mercado (`feeds.folha.uol.com.br/.../rss091.xml`, `Content-Type: text/xml` + `encoding="ISO-8859-1"`), Folha Poder, Folha Mundo, e UOL Cinema (`rss.uol.com.br/feed/cinema.xml`, `Content-Type: text/xml;charset=ISO-8859-1`, sem prólogo). Nenhum outro feed no banco tinha U+FFFD.
