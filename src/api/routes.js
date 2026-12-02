@@ -113,7 +113,9 @@ export async function registerRoutes(app) {
           category: { type: "string" },
           sourceName: { type: "string" },
           sourceType: { type: "string", enum: ["rss", "html"] },
-          q: { type: "string" },
+          q: { type: "string", description: "Busca em título e resumo (acentos e erros de digitação)" },
+          searchScope: { type: "string", enum: ["all", "category"] },
+          boostCategory: { type: "string" },
           from: { type: "string", format: "date-time" },
           to: { type: "string", format: "date-time" },
           topic: { type: "string" },
@@ -136,11 +138,14 @@ export async function registerRoutes(app) {
       request.query.spoiler === true ||
       request.query.spoiler === "true" ||
       request.query.spoiler === "1";
+    const searchScope = String(request.query.searchScope || "").toLowerCase();
     const { items, total } = await findArticles({
       category: request.query.category,
       sourceName: request.query.sourceName,
       sourceType: request.query.sourceType,
       q: request.query.q,
+      searchScope: searchScope === "all" || searchScope === "category" ? searchScope : undefined,
+      boostCategory: request.query.boostCategory,
       from: request.query.from,
       to: request.query.to,
       onePiece,

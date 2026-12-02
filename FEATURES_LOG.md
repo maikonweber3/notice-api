@@ -1,5 +1,17 @@
 # FEATURES_LOG — Notice (news.muttercorp.com.br)
 
+## 2026-12-02 — Busca melhor em título e resumo (branch `feat/better-search`)
+- A busca deixa de usar só `title ILIKE` e passa a consultar **título + resumo**, ignorando acentos (`unaccent`), com stemming em português (`tsvector`) e tolerância a erro de digitação (`pg_trgm`, similaridade ≥ 0,6, mesma letra inicial e diferença de tamanho ≤ 2). Tokens curtos como `gta` ou `f1` entram por contenção; stopwords (`de`, `para`, etc.) são ignorados.
+- Ranking por relevância (peso maior no título) e recência (meia-vida de 14 dias). Com `searchScope=all`, a busca cobre todas as categorias; `boostCategory` só dá um bônus, não filtra. A API anterior (`category` + `q` sem `searchScope`) continua restrita à categoria.
+- Migration `012_article_search.sql`: extensões `unaccent` e `pg_trgm`, função `immutable_unaccent`, colunas geradas `search_text` e `search_tsv`, índices GIN (trigram e FTS). `pg_trgm` já estava instalado.
+- Arquivos: `src/utils/articleSearch.js`, `findArticles` em `src/repositories/articlesRepository.js`, query `q` / `searchScope` / `boostCategory` em `src/api/routes.js`.
+- Frontend (repo noticia-api, mesma branch): placeholder “Buscar notícias…”, destaque do termo (`<mark class="search-hit">`), estado vazio amigável e busca em todas as categorias a partir da caixa do feed.
+- Backup antes da migration: `/root/backups/notice-api/notice_api-YYYYMMDD-HHMMSS.dump` (preenchido no deploy).
+- **Rollback**
+  - Código: voltar a produção para `master` / `main` (ou o commit anterior ao deploy) e `pm2 restart notice-api notice-frontend --update-env && pm2 save`.
+  - Banco (só se precisar desfazer a migration): no container `iputa-postgres`, `DROP INDEX IF EXISTS idx_articles_search_text_trgm, idx_articles_search_tsv; ALTER TABLE articles DROP COLUMN IF EXISTS search_text, DROP COLUMN IF EXISTS search_tsv; DROP FUNCTION IF EXISTS public.immutable_unaccent(text); DELETE FROM schema_migrations WHERE filename = '012_article_search.sql';` — não remover `pg_trgm` (já existia). `unaccent` pode ser removida se nada mais a usar. Restaurar o dump só em último caso.
+- Integração em produção: branch `deploy/notice` (junta `feat/better-search` e `feat/card-images`), sem merge na `master`.
+
 ## 2026-12-02 — Imagens nos cards (branch `feat/card-images`)
 - API: nova coluna `articles.image_url` (migration `011_article_image.sql`). A ingestão captura a imagem de cada item RSS/Atom nesta ordem: `enclosure` (type image), `media:content` / `media:thumbnail` (prefere a maior), `itunes:image`, `<img>` no `description`/`content:encoded`. URLs relativas são resolvidas; ícones/pixels 1×1 e caminhos de tema (ex. toc-oferta) são descartados. ISO-8859-1 dos feeds continua decodificado pelo `fetchText`.
 - Artigos já no banco: `scripts/backfill-article-images.js` reconsulta o feed da fonte e, se ainda faltar, busca `og:image`/`twitter:image` só do prefixo do HTML (timeout 7s, máx. 64 KiB, sem IPs privados). Não apaga artigos.

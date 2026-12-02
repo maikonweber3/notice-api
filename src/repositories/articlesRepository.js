@@ -3,6 +3,7 @@ import { sanitizePlainText, toPlainTextOrNull } from "../utils/plainText.js";
 import { normalizeImageUrl } from "../utils/articleImage.js";
 import { extractKeywords } from "../utils/relatedKeywords.js";
 import { annotateAnimeFlags, ONE_PIECE_REGEX, SPOILER_REGEX } from "../utils/animeTopics.js";
+import { applyArticleSearch, shouldSearchAllCategories } from "../utils/articleSearch.js";
 
 function sanitizeArticle(row) {
   if (!row) return row;
@@ -73,7 +74,7 @@ export async function findArticles(filters) {
   const params = [];
   const clauses = [];
 
-  if (filters.category) {
+  if (filters.category && !shouldSearchAllCategories(filters)) {
     params.push(filters.category);
     clauses.push(`category = $${params.length}`);
   }
@@ -93,10 +94,7 @@ export async function findArticles(filters) {
     params.push(filters.to);
     clauses.push(`COALESCE(published_at, collected_at) <= $${params.length}::timestamptz`);
   }
-  if (filters.q) {
-    params.push(`%${filters.q}%`);
-    clauses.push(`title ILIKE $${params.length}`);
-  }
+  const search = applyArticleSearch(filters, params, clauses);
   if (filters.onePiece) {
     params.push(ONE_PIECE_REGEX);
     clauses.push(
@@ -131,7 +129,7 @@ export async function findArticles(filters) {
       collected_at AS "collectedAt"
     FROM articles
     ${where}
-    ORDER BY COALESCE(published_at, collected_at) DESC
+    ORDER BY ${search.active ? `${search.rankSql} DESC, ` : ""}COALESCE(published_at, collected_at) DESC
     LIMIT ${limitParam} OFFSET ${offsetParam}
   `;
 
