@@ -90,7 +90,7 @@ export function parseSearchQuery(q) {
 export function applyArticleSearch(filters, params, clauses) {
   const parsed = parseSearchQuery(filters.q);
   if (!parsed.normalized) {
-    return { active: false, rankSql: null, tokens: [] };
+    return { active: false, tokens: [] };
   }
 
   const tokens = parsed.tokens.length > 0 ? parsed.tokens : [parsed.normalized];
@@ -116,17 +116,19 @@ export function applyArticleSearch(filters, params, clauses) {
     )`);
   }
 
-  params.push(tokens);
-  const tokensParam = `$${params.length}::text[]`;
-
-  let boostSql = "0";
-  if (filters.boostCategory) {
-    params.push(filters.boostCategory);
-    boostSql = `CASE WHEN articles.category = $${params.length} THEN 0.4 ELSE 0 END`;
-  }
-
-  const titleNorm = `public.immutable_unaccent(lower(articles.title))`;
-  const rankSql = `(
+  return {
+    active: true,
+    tokens,
+    bindRank(rankParams) {
+      rankParams.push(tokens);
+      const tokensParam = `$${rankParams.length}::text[]`;
+      let boostSql = "0";
+      if (filters.boostCategory) {
+        rankParams.push(filters.boostCategory);
+        boostSql = `CASE WHEN articles.category = $${rankParams.length} THEN 0.4 ELSE 0 END`;
+      }
+      const titleNorm = `public.immutable_unaccent(lower(articles.title))`;
+      return `(
     (
       SELECT count(*)::float
       FROM unnest(${tokensParam}) AS t
@@ -138,8 +140,8 @@ export function applyArticleSearch(filters, params, clauses) {
     + EXP(-GREATEST(EXTRACT(EPOCH FROM (NOW() - COALESCE(articles.published_at, articles.collected_at))), 0) / 86400.0 / 14.0) * 1.5
     + ${boostSql}
   )`;
-
-  return { active: true, rankSql, tokens };
+    },
+  };
 }
 
 export function shouldSearchAllCategories(filters) {
