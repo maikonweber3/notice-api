@@ -10,7 +10,7 @@
 - **Rollback**
   - Código: voltar a produção para `master` / `main` (ou o commit anterior ao deploy) e `pm2 restart notice-api notice-frontend --update-env && pm2 save`.
   - Banco (só se precisar desfazer a migration): no container `iputa-postgres`, `DROP INDEX IF EXISTS idx_articles_search_text_trgm, idx_articles_search_tsv; ALTER TABLE articles DROP COLUMN IF EXISTS search_text, DROP COLUMN IF EXISTS search_tsv; DROP FUNCTION IF EXISTS public.immutable_unaccent(text); DELETE FROM schema_migrations WHERE filename = '012_article_search.sql';` — não remover `pg_trgm` (já existia). `unaccent` pode ser removida se nada mais a usar. Restaurar o dump só em último caso.
-- Integração em produção: branch `deploy/notice` (junta `feat/better-search` e `feat/card-images`), sem merge na `master`.
+- **Merge** (2026-12-02, America/Sao_Paulo): `deploy/notice` (imagens nos cards + busca melhor, já contendo `feat/card-images` e `feat/better-search`) integrada por fast-forward na `master` (`724907b`). As branches `feat/card-images`, `feat/better-search` e `deploy/notice` foram mantidas no remoto. A cópia de produção passou a apontar para a `master`.
 
 ## 2026-12-02 — Imagens nos cards (branch `feat/card-images`)
 - API: nova coluna `articles.image_url` (migration `011_article_image.sql`). A ingestão captura a imagem de cada item RSS/Atom nesta ordem: `enclosure` (type image), `media:content` / `media:thumbnail` (prefere a maior), `itunes:image`, `<img>` no `description`/`content:encoded`. URLs relativas são resolvidas; ícones/pixels 1×1 e caminhos de tema (ex. toc-oferta) são descartados. ISO-8859-1 dos feeds continua decodificado pelo `fetchText`.
@@ -20,6 +20,7 @@
 - **Rollback**
   - Código: `cd /apps/production/notice-api && git checkout master && pm2 restart notice-api notice-worker --update-env && cd frontend && git checkout main && npm run build && pm2 restart notice-frontend --update-env && pm2 save` (use o SHA de `master`/`main` de antes do deploy desta branch; se o deploy foi em `deploy/notice`, volte a esse commit anterior).
   - Schema (opcional): `ALTER TABLE articles DROP COLUMN IF EXISTS image_url;` — só depois de reverter o código. Restaurar o dump da tabela se necessário.
+- **Merge** (2026-12-02, America/Sao_Paulo): também entrou na `master` no fast-forward de `deploy/notice` (`724907b`). A branch `feat/card-images` foi mantida no remoto.
 
 ## 2026-12-02 — Charset dos feeds ISO-8859-1 / windows-1252 (branch `fix/feed-charset`)
 - Causa: o `httpClient` (axios 1.16, `responseEncoding` utf-8) decodificava o corpo do feed como UTF-8 e ignorava o `Content-Type` e o prólogo XML. Bytes Latin-1 viravam U+FFFD no banco (ex.: "bilhões" → "bilh�es", "eleição" → "elei��o") e o texto original se perdia.
