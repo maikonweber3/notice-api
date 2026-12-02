@@ -1,5 +1,6 @@
 import { pool } from "../db/pool.js";
 import { sanitizePlainText, toPlainTextOrNull } from "../utils/plainText.js";
+import { normalizeImageUrl } from "../utils/articleImage.js";
 import { extractKeywords } from "../utils/relatedKeywords.js";
 import { annotateAnimeFlags, ONE_PIECE_REGEX, SPOILER_REGEX } from "../utils/animeTopics.js";
 
@@ -10,6 +11,7 @@ function sanitizeArticle(row) {
     ...row,
     title,
     summary: toPlainTextOrNull(row.summary, { maxLength: 500 }),
+    imageUrl: normalizeImageUrl(row.imageUrl) || null,
     body: null,
     bodyGeneratedAt: null,
   });
@@ -29,9 +31,9 @@ export async function insertArticles(articles) {
         `
         INSERT INTO articles (
           source_id, source_type, source_name, source_url, category, title, url, summary,
-          published_at, collected_at, content_hash
+          image_url, published_at, collected_at, content_hash
         )
-        SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11
+        SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12
         WHERE NOT EXISTS (
           SELECT 1 FROM articles existing
           WHERE $7::text IS NOT NULL
@@ -49,6 +51,7 @@ export async function insertArticles(articles) {
           article.title,
           article.url || null,
           article.summary || null,
+          article.imageUrl || null,
           article.publishedAt || null,
           article.collectedAt || new Date().toISOString(),
           article.contentHash,
@@ -124,6 +127,7 @@ export async function findArticles(filters) {
       body,
       body_generated_at AS "bodyGeneratedAt",
       published_at AS "publishedAt",
+      image_url AS "imageUrl",
       collected_at AS "collectedAt"
     FROM articles
     ${where}
@@ -157,6 +161,7 @@ export async function getArticleById(id) {
       body,
       body_generated_at AS "bodyGeneratedAt",
       published_at AS "publishedAt",
+      image_url AS "imageUrl",
       collected_at AS "collectedAt"
     FROM articles
     WHERE id = $1
@@ -232,6 +237,7 @@ export async function findRecentArticlesForTheme({
       a.body,
       a.body_generated_at AS "bodyGeneratedAt",
       a.published_at AS "publishedAt",
+      a.image_url AS "imageUrl",
       a.collected_at AS "collectedAt"
     FROM articles a
     WHERE a.category = $1
@@ -270,6 +276,7 @@ export async function findEnrichedArticlesNotQueued({ groupId, limit = 3 } = {})
       a.body,
       a.body_generated_at AS "bodyGeneratedAt",
       a.published_at AS "publishedAt",
+      a.image_url AS "imageUrl",
       a.collected_at AS "collectedAt"
     FROM articles a
     WHERE a.body IS NOT NULL
@@ -303,6 +310,7 @@ export async function findRandomArticle({ maxAgeDays = 7 } = {}) {
       summary,
       body,
       published_at AS "publishedAt",
+      image_url AS "imageUrl",
       collected_at AS "collectedAt"
     FROM articles
     WHERE COALESCE(published_at, collected_at) >= NOW() - ($1::text || ' days')::interval
@@ -343,6 +351,7 @@ export async function findArticlesPendingEnrichment({ category, limit = 10 } = {
       url,
       summary,
       published_at AS "publishedAt",
+      image_url AS "imageUrl",
       collected_at AS "collectedAt"
     FROM articles
     WHERE ${clauses.join(" AND ")}
@@ -458,6 +467,7 @@ const RELATED_SELECT = `
       body,
       body_generated_at AS "bodyGeneratedAt",
       published_at AS "publishedAt",
+      image_url AS "imageUrl",
       collected_at AS "collectedAt"`;
 
 export async function findRelatedArticles(id, { limit = 6 } = {}) {
@@ -540,4 +550,70 @@ export async function findRelatedArticles(id, { limit = 6 } = {}) {
   }
 
   return { articleId, keywords, items };
+}
+
+export async function fillMissingArticleImages(pairs) {
+  if (!pairs || pairs.length === 0) return 0;
+  const client = await pool.connect();
+  let updated = 0;
+  try {
+    for (const pair of pairs) {
+      if (!pair?.url || !pair?.imageUrl) continue;
+      const result = await client.query(
+        `
+        UPDATE articles
+        SET image_url = $1
+        WHERE url = $2
+          AND category = $3
+          AND (image_url IS NULL OR image_url = '')
+        `,
+        [pair.imageUrl, pair.url, pair.category],
+      );
+      updated += result.rowCount;
+    }
+    return updated;
+  } finally {
+    client.release();
+  }
+}
+
+export async function listArticlesMissingImage({ limit = 500, offset = 0 } = {}) {
+  const result = await pool.query(
+    `
+    SELECT id, url, source_url AS "sourceUrl", category, image_url AS "imageUrl"
+    FROM articles
+    WHERE (image_url IS NULL OR image_url = '')
+      AND url IS NOT NULL
+      AND url <> ''
+    ORDER BY COALESCE(published_at, collected_at) DESC, id DESC
+    LIMIT $1 OFFSET $2
+    `,
+    [limit, offset],
+  );
+  return result.rows;
+}
+
+export async function setArticleImage(id, imageUrl) {
+  const result = await pool.query(
+    `
+    UPDATE articles
+    SET image_url = $2
+    WHERE id = $1
+      AND (image_url IS NULL OR image_url = '')
+    `,
+    [id, imageUrl],
+  );
+  return result.rowCount;
+}
+
+export async function countArticleImages() {
+  const result = await pool.query(
+    `
+    SELECT
+      count(*)::int AS total,
+      count(*) FILTER (WHERE image_url IS NOT NULL AND image_url <> '')::int AS with_image
+    FROM articles
+    `,
+  );
+  return result.rows[0];
 }

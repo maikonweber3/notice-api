@@ -1,5 +1,14 @@
 # FEATURES_LOG — Notice (news.muttercorp.com.br)
 
+## 2026-12-02 — Imagens nos cards (branch `feat/card-images`)
+- API: nova coluna `articles.image_url` (migration `011_article_image.sql`). A ingestão captura a imagem de cada item RSS/Atom nesta ordem: `enclosure` (type image), `media:content` / `media:thumbnail` (prefere a maior), `itunes:image`, `<img>` no `description`/`content:encoded`. URLs relativas são resolvidas; ícones/pixels 1×1 e caminhos de tema (ex. toc-oferta) são descartados. ISO-8859-1 dos feeds continua decodificado pelo `fetchText`.
+- Artigos já no banco: `scripts/backfill-article-images.js` reconsulta o feed da fonte e, se ainda faltar, busca `og:image`/`twitter:image` só do prefixo do HTML (timeout 7s, máx. 64 KiB, sem IPs privados). Não apaga artigos.
+- Frontend (repo noticia-api, mesma branch): thumb no card da lista (16:9 no mobile, 4:3 à esquerda no desktop) e no "Leia também"; imagem na página da matéria; `og:image` e Twitter `summary_large_image` quando há figura e a notícia não é spoiler. Fallback visual no card se não houver imagem ou ela falhar (`<img loading="lazy">`, sem `next/image`, para não abrir o otimizador a dezenas de domínios de feed). Spoilers recebem blur. AdSense e o layout mobile das ofertas/banners não foram alterados.
+- Backups: `/root/backups/notice-api/articles-before-image-YYYYMMDD-HHMMSS.dump` (tabela `articles` antes da migration).
+- **Rollback**
+  - Código: `cd /apps/production/notice-api && git checkout master && pm2 restart notice-api notice-worker --update-env && cd frontend && git checkout main && npm run build && pm2 restart notice-frontend --update-env && pm2 save` (use o SHA de `master`/`main` de antes do deploy desta branch; se o deploy foi em `deploy/notice`, volte a esse commit anterior).
+  - Schema (opcional): `ALTER TABLE articles DROP COLUMN IF EXISTS image_url;` — só depois de reverter o código. Restaurar o dump da tabela se necessário.
+
 ## 2026-12-02 — Charset dos feeds ISO-8859-1 / windows-1252 (branch `fix/feed-charset`)
 - Causa: o `httpClient` (axios 1.16, `responseEncoding` utf-8) decodificava o corpo do feed como UTF-8 e ignorava o `Content-Type` e o prólogo XML. Bytes Latin-1 viravam U+FFFD no banco (ex.: "bilhões" → "bilh�es", "eleição" → "elei��o") e o texto original se perdia.
 - Fontes afetadas: Folha Mercado (`feeds.folha.uol.com.br/.../rss091.xml`, `Content-Type: text/xml` + `encoding="ISO-8859-1"`), Folha Poder, Folha Mundo, e UOL Cinema (`rss.uol.com.br/feed/cinema.xml`, `Content-Type: text/xml;charset=ISO-8859-1`, sem prólogo). Nenhum outro feed no banco tinha U+FFFD.

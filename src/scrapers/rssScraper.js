@@ -1,6 +1,7 @@
 import { XMLParser } from "fast-xml-parser";
 import { fetchText } from "../httpClient.js";
 import { sanitizePlainText, toPlainTextOrNull } from "../utils/plainText.js";
+import { extractImageFromRssItem } from "../utils/articleImage.js";
 import { config } from "../config.js";
 
 const parser = new XMLParser({
@@ -35,22 +36,26 @@ function toIsoDate(value) {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
-function mapRssItems(xml) {
+function mapRssItems(xml, feedUrl = "") {
   const parsed = parser.parse(xml);
   const now = new Date().toISOString();
 
   const channelItems = normalizeArray(parsed?.rss?.channel?.item);
   const atomEntries = normalizeArray(parsed?.feed?.entry);
 
-  const rssResults = channelItems.map((item) => ({
-    sourceType: "rss",
-    source: null,
-    title: sanitizePlainText(pickText(item?.title)),
-    link: pickText(item?.link),
-    summary: toPlainTextOrNull(pickText(item?.description), { maxLength: 500 }),
-    publishedAt: toIsoDate(item?.pubDate),
-    collectedAt: now,
-  }));
+  const rssResults = channelItems.map((item) => {
+    const link = pickText(item?.link);
+    return {
+      sourceType: "rss",
+      source: null,
+      title: sanitizePlainText(pickText(item?.title)),
+      link,
+      summary: toPlainTextOrNull(pickText(item?.description), { maxLength: 500 }),
+      imageUrl: extractImageFromRssItem(item, link || feedUrl),
+      publishedAt: toIsoDate(item?.pubDate),
+      collectedAt: now,
+    };
+  });
 
   const atomResults = atomEntries.map((entry) => {
     const links = normalizeArray(entry?.link);
@@ -64,6 +69,7 @@ function mapRssItems(xml) {
         pickText(entry?.summary) || pickText(entry?.content),
         { maxLength: 500 }
       ),
+      imageUrl: extractImageFromRssItem(entry, firstHref || feedUrl),
       publishedAt: toIsoDate(entry?.updated) || toIsoDate(entry?.published),
       collectedAt: now,
     };
@@ -74,7 +80,7 @@ function mapRssItems(xml) {
 
 export async function scrapeRss(feedUrl, { limit = config.rssMaxItemsPerFeed } = {}) {
   const { text: xml } = await fetchText(feedUrl);
-  const items = mapRssItems(xml)
+  const items = mapRssItems(xml, feedUrl)
     .map((item) => ({ ...item, source: feedUrl }))
     .sort((a, b) => String(b.publishedAt || "").localeCompare(String(a.publishedAt || "")));
   const max = Number(limit);
@@ -83,5 +89,5 @@ export async function scrapeRss(feedUrl, { limit = config.rssMaxItemsPerFeed } =
 
 /** Parseia um XML de feed já decodificado (reparo / testes), sem limite. */
 export function parseRssXml(xml, feedUrl = "") {
-  return mapRssItems(xml).map((item) => ({ ...item, source: feedUrl }));
+  return mapRssItems(xml, feedUrl).map((item) => ({ ...item, source: feedUrl }));
 }

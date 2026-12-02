@@ -1,7 +1,7 @@
 import { scrapeRss } from "../scrapers/rssScraper.js";
 import { scrapeHtml } from "../scrapers/htmlScraper.js";
 import { computeArticleHash } from "../utils/hash.js";
-import { insertArticles } from "../repositories/articlesRepository.js";
+import { insertArticles, fillMissingArticleImages } from "../repositories/articlesRepository.js";
 import { deactivateSources, listSources, upsertSources } from "../repositories/sourcesRepository.js";
 import { defaultSources, retiredSources } from "../sources/catalog.js";
 import { sanitizePlainText, toPlainTextOrNull } from "../utils/plainText.js";
@@ -17,6 +17,7 @@ export async function runIngestion({ category } = {}) {
   let processedSources = 0;
   let collected = 0;
   let inserted = 0;
+  let imagesUpdated = 0;
   const failures = [];
 
   for (const source of sources) {
@@ -37,6 +38,7 @@ export async function runIngestion({ category } = {}) {
         title: sanitizePlainText(item.title) || item.title,
         url: item.link || null,
         summary: toPlainTextOrNull(item.summary, { maxLength: 500 }),
+        imageUrl: item.imageUrl || null,
         publishedAt: item.publishedAt || null,
         collectedAt: item.collectedAt,
         contentHash: computeArticleHash({
@@ -48,6 +50,12 @@ export async function runIngestion({ category } = {}) {
       }));
 
       const result = await insertArticles(normalized);
+      const imagePairs = normalized
+        .filter((item) => item.url && item.imageUrl)
+        .map((item) => ({ url: item.url, category: item.category, imageUrl: item.imageUrl }));
+      if (imagePairs.length > 0) {
+        imagesUpdated += await fillMissingArticleImages(imagePairs);
+      }
       processedSources += 1;
       collected += normalized.length;
       inserted += result.inserted;
@@ -60,6 +68,7 @@ export async function runIngestion({ category } = {}) {
     processedSources,
     collected,
     inserted,
+    imagesUpdated,
     failures,
   };
 
