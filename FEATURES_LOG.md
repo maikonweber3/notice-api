@@ -1,12 +1,12 @@
 # FEATURES_LOG — Notice (news.muttercorp.com.br)
 
 ## 2026-12-02 — Busca melhor em título e resumo (branch `feat/better-search`)
-- A busca deixa de usar só `title ILIKE` e passa a consultar **título + resumo**, ignorando acentos (`unaccent`), com stemming em português (`tsvector`) e tolerância a erro de digitação (`pg_trgm`, similaridade ≥ 0,6, mesma letra inicial e diferença de tamanho ≤ 2). Tokens curtos como `gta` ou `f1` entram por contenção; stopwords (`de`, `para`, etc.) são ignorados.
+- A busca deixa de usar só `title ILIKE` e passa a consultar **título + resumo**, ignorando acentos (`unaccent`), com stemming em português (`tsvector`) e tolerância a erro de digitação (`pg_trgm`, similaridade ≥ 0,6, mesma letra inicial e diferença de tamanho ≤ 2). Cada termo casa no limite de palavra (para `lula` não acertar `celular`). Tokens curtos como `gta` ou `f1` entram por contenção; stopwords (`de`, `para`, etc.) são ignorados. A cláusula por token usa os índices GIN (trigram e FTS).
 - Ranking por relevância (peso maior no título) e recência (meia-vida de 14 dias). Com `searchScope=all`, a busca cobre todas as categorias; `boostCategory` só dá um bônus, não filtra. A API anterior (`category` + `q` sem `searchScope`) continua restrita à categoria.
 - Migration `012_article_search.sql`: extensões `unaccent` e `pg_trgm`, função `immutable_unaccent`, colunas geradas `search_text` e `search_tsv`, índices GIN (trigram e FTS). `pg_trgm` já estava instalado.
 - Arquivos: `src/utils/articleSearch.js`, `findArticles` em `src/repositories/articlesRepository.js`, query `q` / `searchScope` / `boostCategory` em `src/api/routes.js`.
 - Frontend (repo noticia-api, mesma branch): placeholder “Buscar notícias…”, destaque do termo (`<mark class="search-hit">`), estado vazio amigável e busca em todas as categorias a partir da caixa do feed.
-- Backup antes da migration: `/root/backups/notice-api/notice_api-YYYYMMDD-HHMMSS.dump` (preenchido no deploy).
+- Backup antes do deploy: `/root/backups/notice-api/notice_api-20261202-222518.dump` (18:25 America/Sao_Paulo). SHA anterior da API em produção (só imagens): `7547c81`; frontend: `cdf5483`.
 - **Rollback**
   - Código: voltar a produção para `master` / `main` (ou o commit anterior ao deploy) e `pm2 restart notice-api notice-frontend --update-env && pm2 save`.
   - Banco (só se precisar desfazer a migration): no container `iputa-postgres`, `DROP INDEX IF EXISTS idx_articles_search_text_trgm, idx_articles_search_tsv; ALTER TABLE articles DROP COLUMN IF EXISTS search_text, DROP COLUMN IF EXISTS search_tsv; DROP FUNCTION IF EXISTS public.immutable_unaccent(text); DELETE FROM schema_migrations WHERE filename = '012_article_search.sql';` — não remover `pg_trgm` (já existia). `unaccent` pode ser removida se nada mais a usar. Restaurar o dump só em último caso.
