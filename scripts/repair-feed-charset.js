@@ -115,9 +115,29 @@ function pickMeta($, names) {
   return "";
 }
 
-async function extractFromPage(articleUrl) {
-  const target = canonicalArticleUrl(articleUrl) || articleUrl;
-  const { text: html } = await fetchText(target);
+function refreshOrCanonicalUrl(html, baseUrl) {
+  const $ = cheerio.load(html);
+  const refresh = $('meta[http-equiv="Refresh"], meta[http-equiv="refresh"]').attr("content") || "";
+  const fromRefresh = refresh.match(/url\s*=\s*["']?([^\s"']+)/i);
+  const fromScript = String(html).match(/location\.replace\(\s*["']([^"']+)["']/i);
+  const candidates = [
+    fromRefresh?.[1],
+    fromScript?.[1],
+    $("link[rel='canonical']").attr("href"),
+  ];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    try {
+      const resolved = new URL(candidate, baseUrl).toString();
+      if (canonicalArticleUrl(resolved) !== canonicalArticleUrl(baseUrl)) return resolved;
+    } catch {
+      // ignora URL inválida
+    }
+  }
+  return null;
+}
+
+async function parseArticleHtml(html, pageUrl) {
   const $ = cheerio.load(html);
   const title = cleanPageTitle(
     pickMeta($, ["og:title", "twitter:title"]) || $("title").first().text()
@@ -129,15 +149,29 @@ async function extractFromPage(articleUrl) {
   if (!title || looksGeneric(title) || hasFffd(title, summary)) {
     return null;
   }
-  return { title, summary, link: target };
+  return { title, summary, link: pageUrl };
+}
+
+async function extractFromPage(articleUrl) {
+  const target = canonicalArticleUrl(articleUrl) || articleUrl;
+  const first = await fetchText(target);
+  let parsed = await parseArticleHtml(first.text, first.url || target);
+  const nextUrl = refreshOrCanonicalUrl(first.text, first.url || target);
+  if (nextUrl) {
+    const second = await fetchText(nextUrl);
+    parsed = (await parseArticleHtml(second.text, second.url || nextUrl)) || parsed;
+  }
+  return parsed;
 }
 
 async function updateArticle(row, title, summary) {
   const nextTitle = sanitizePlainText(title) || title;
-  const nextSummary =
-    summary == null || summary === ""
-      ? row.summary
-      : toPlainTextOrNull(summary, { maxLength: 500 }) || summary;
+  const providedSummary = !(summary == null || summary === "");
+  let nextSummary = providedSummary
+    ? toPlainTextOrNull(summary, { maxLength: 500 }) || summary
+    : row.summary;
+  // Página sem resumo: não recusar o título correto por causa do resumo antigo quebrado.
+  if (hasFffd(nextSummary) && !providedSummary) nextSummary = null;
   if (hasFffd(nextTitle, nextSummary)) return "still_broken";
   if (nextTitle === row.title && nextSummary === row.summary) return "unchanged";
 

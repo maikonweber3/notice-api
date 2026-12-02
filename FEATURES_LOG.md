@@ -1,5 +1,16 @@
 # FEATURES_LOG — Notice (news.muttercorp.com.br)
 
+## 2026-12-02 — Charset dos feeds ISO-8859-1 / windows-1252 (branch `fix/feed-charset`)
+- Causa: o `httpClient` (axios 1.16, `responseEncoding` utf-8) decodificava o corpo do feed como UTF-8 e ignorava o `Content-Type` e o prólogo XML. Bytes Latin-1 viravam U+FFFD no banco (ex.: "bilhões" → "bilh�es", "eleição" → "elei��o") e o texto original se perdia.
+- Fontes afetadas: Folha Mercado (`feeds.folha.uol.com.br/.../rss091.xml`, `Content-Type: text/xml` + `encoding="ISO-8859-1"`), Folha Poder, Folha Mundo, e UOL Cinema (`rss.uol.com.br/feed/cinema.xml`, `Content-Type: text/xml;charset=ISO-8859-1`, sem prólogo). Nenhum outro feed no banco tinha U+FFFD.
+- Correção: `fetchText` baixa bytes (`responseType: arraybuffer`) e `decodeRemoteText` usa o charset do header, do `<?xml encoding=...?>` ou do meta HTML; ISO-8859-1 é tratado como windows-1252; se o UTF-8 for inválido, fallback windows-1252. Vale para RSS e para o scraper HTML.
+- Reparo dos 150 artigos já gravados (86 Folha Mercado, 13 Folha Mundo, 8 Folha Poder, 43 UOL Cinema): 150 recuperados (116 pelo feed atual, 34 pela página de origem, inclusive redirects C-Level da Folha). 0 restantes com U+FFFD. Artigos não foram apagados.
+- Teste ao vivo: os 4 feeds voltam títulos acentuados, sem U+FFFD (Folha Mercado 100 itens, Poder 100, Mundo 100, UOL Cinema 15).
+- Sem Redis de artigos; listagens/matérias usam `cache: "no-store"`. A lista "Leia também" tem `revalidate: 300` e se atualiza sozinha.
+- Backups (2026-12-02 17:36 America/Sao_Paulo): `/root/backups/notice-api/fffd-articles-20261202-213635.csv` e `.json` (150 linhas, estado antes do reparo), relatórios `fffd-repair-report-20261202-213635.json` e `...-213937.json`.
+- **Rollback**
+  - Código: `cd /apps/production/notice-api && git checkout 8ec217b && pm2 restart notice-api notice-worker --update-env && pm2 save`
+  - Dados (restaura título/resumo das linhas afetadas): no container `iputa-postgres`, reimportar `/root/backups/notice-api/fffd-articles-20261202-213635.csv` sobre essas linhas (não usa-lo como dump completo do banco).
 
 ## 2026-11-30 — Notícias relacionadas / "Leia também" (branch `feature/related-news`, API `741c1af`, frontend `cfb7f58`)
 - API: `GET /articles/:id/related?limit=6` (máx. 20) — retorna `{ articleId, keywords, items[] }`, cada item com `relatedBy: "topic" | "category"`.
