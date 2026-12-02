@@ -104,6 +104,8 @@ export async function findArticles(filters) {
   }
 
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  const whereParamCount = params.length;
+  const rankSql = search.active ? search.bindRank(params) : null;
   params.push(filters.limit);
   const limitParam = `$${params.length}`;
   params.push(filters.offset);
@@ -125,13 +127,13 @@ export async function findArticles(filters) {
       collected_at AS "collectedAt"
     FROM articles
     ${where}
-    ORDER BY ${search.active ? `${search.rankSql} DESC, ` : ""}COALESCE(published_at, collected_at) DESC
+    ORDER BY ${rankSql ? `${rankSql} DESC, ` : ""}COALESCE(published_at, collected_at) DESC
     LIMIT ${limitParam} OFFSET ${offsetParam}
   `;
 
   const [rowsResult, countResult] = await Promise.all([
     pool.query(query, params),
-    pool.query(`SELECT COUNT(*)::int AS total FROM articles ${where}`, params.slice(0, -2)),
+    pool.query(`SELECT COUNT(*)::int AS total FROM articles ${where}`, params.slice(0, whereParamCount)),
   ]);
 
   return {
