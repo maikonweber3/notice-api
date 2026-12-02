@@ -94,28 +94,30 @@ export function applyArticleSearch(filters, params, clauses) {
   }
 
   const tokens = parsed.tokens.length > 0 ? parsed.tokens : [parsed.normalized];
-  params.push(tokens);
-  const tokensParam = `$${params.length}::text[]`;
 
-  clauses.push(`(
-    SELECT bool_and(
-      articles.search_text LIKE '%' || replace(replace(replace(token, chr(92), chr(92) || chr(92)), '%', chr(92) || '%'), '_', chr(92) || '_') || '%' ESCAPE chr(92)
-      OR articles.search_tsv @@ plainto_tsquery('portuguese', token)
+  for (const token of tokens) {
+    params.push(token);
+    const p = `$${params.length}`;
+    clauses.push(`(
+      articles.search_text ~ ('(^|[^[:alnum:]])' || ${p} || '([^[:alnum:]]|$)')
+      OR articles.search_tsv @@ plainto_tsquery('portuguese', ${p})
       OR (
-        char_length(token) >= 4
-        AND word_similarity(token, articles.search_text) >= 0.5
+        char_length(${p}) >= 4
+        AND ${p} <% articles.search_text
         AND EXISTS (
           SELECT 1
           FROM regexp_split_to_table(articles.search_text, '[^[:alnum:]]+') AS w
           WHERE char_length(w) >= 4
-            AND left(w, 1) = left(token, 1)
-            AND abs(char_length(w) - char_length(token)) <= 2
-            AND word_similarity(token, w) >= 0.6
+            AND left(w, 1) = left(${p}, 1)
+            AND abs(char_length(w) - char_length(${p})) <= 2
+            AND word_similarity(${p}, w) >= 0.6
         )
       )
-    )
-    FROM unnest(${tokensParam}) AS token
-  )`);
+    )`);
+  }
+
+  params.push(tokens);
+  const tokensParam = `$${params.length}::text[]`;
 
   let boostSql = "0";
   if (filters.boostCategory) {
@@ -128,7 +130,7 @@ export function applyArticleSearch(filters, params, clauses) {
     (
       SELECT count(*)::float
       FROM unnest(${tokensParam}) AS t
-      WHERE ${titleNorm} LIKE '%' || replace(replace(replace(t, chr(92), chr(92) || chr(92)), '%', chr(92) || '%'), '_', chr(92) || '_') || '%' ESCAPE chr(92)
+      WHERE ${titleNorm} ~ ('(^|[^[:alnum:]])' || t || '([^[:alnum:]]|$)')
          OR (char_length(t) >= 4 AND word_similarity(t, ${titleNorm}) >= 0.6)
     ) / GREATEST(cardinality(${tokensParam}), 1) * 4
     + COALESCE(ts_rank_cd(articles.search_tsv, plainto_tsquery('portuguese', array_to_string(${tokensParam}, ' '))), 0) * 8
