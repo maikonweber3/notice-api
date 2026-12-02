@@ -1,9 +1,8 @@
 import * as cheerio from "cheerio";
-import { httpClient } from "../httpClient.js";
+import { fetchText } from "../httpClient.js";
 
 export async function scrapeHtml(url, selector = "article h2, h2, h3") {
-  const response = await httpClient.get(url);
-  const html = response.data;
+  const { text: html } = await fetchText(url);
   const $ = cheerio.load(html);
   const now = new Date().toISOString();
   const results = [];
