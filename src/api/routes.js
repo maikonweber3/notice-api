@@ -2,6 +2,7 @@ import {
   findArticles,
   getArticleById,
   findRelatedArticles,
+  getTrending,
   getStats,
 } from "../repositories/articlesRepository.js";
 import { listSources } from "../repositories/sourcesRepository.js";
@@ -161,6 +162,28 @@ export async function registerRoutes(app) {
       total,
       totalPages: Math.ceil(total / limit) || 1,
     };
+  });
+
+  app.get("/articles/trending", {
+    schema: {
+      tags: ["Articles"],
+      description:
+        "Notícias em alta: histórias cobertas por 2+ fontes nas últimas horas e termos que mais subiram (cache de 5 min)",
+      querystring: {
+        type: "object",
+        properties: {
+          hours: { type: "number", minimum: 3, maximum: 72 },
+          limit: { type: "number", minimum: 1, maximum: 30 },
+        },
+      },
+    },
+  }, async (request, reply) => {
+    const result = await getTrending({
+      hours: Number(request.query.hours || 24),
+      limit: Number(request.query.limit || 12),
+    });
+    reply.header("Cache-Control", "public, max-age=300");
+    return result;
   });
 
   app.get("/articles/:id", {

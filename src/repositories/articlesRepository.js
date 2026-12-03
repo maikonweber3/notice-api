@@ -2,7 +2,8 @@ import { pool } from "../db/pool.js";
 import { sanitizePlainText, toPlainTextOrNull } from "../utils/plainText.js";
 import { normalizeImageUrl } from "../utils/articleImage.js";
 import { extractKeywords } from "../utils/relatedKeywords.js";
-import { annotateAnimeFlags, ONE_PIECE_REGEX, SPOILER_REGEX } from "../utils/animeTopics.js";
+import { annotateAnimeFlags, isSpoilerText, ONE_PIECE_REGEX, SPOILER_REGEX } from "../utils/animeTopics.js";
+import { computeTrending } from "../utils/trending.js";
 import { applyArticleSearch, shouldSearchAllCategories } from "../utils/articleSearch.js";
 
 function sanitizeArticle(row) {
@@ -616,4 +617,99 @@ export async function countArticleImages() {
     `,
   );
   return result.rows[0];
+}
+
+/**
+ * Notícias em alta: histórias cobertas por várias fontes nas últimas horas e
+ * termos que subiram. Calculado em memória sobre os títulos dos últimos 7 dias
+ * (<= ~3k linhas) e cacheado por 5 min — sem migration e sem depender de IDs
+ * estáveis (os IDs mudam com a ingestão/limpeza; o cache é curto de propósito).
+ */
+const TRENDING_TTL_MS = 5 * 60 * 1000;
+const trendingCache = new Map();
+const trendingLoading = new Map();
+
+async function loadTrending(windowHours, maxStories) {
+  const result = await pool.query(
+    `
+    SELECT id, source_name, category, title, image_url,
+           COALESCE(published_at, collected_at) AS ts
+    FROM articles
+    WHERE COALESCE(published_at, collected_at) >= NOW() - interval '7 days'
+  `,
+  );
+  const docs = [];
+  for (const row of result.rows) {
+    const title = sanitizePlainText(row.title) || row.title || "";
+    if (!title || isSpoilerText(title)) continue;
+    docs.push({
+      id: Number(row.id),
+      source: row.source_name,
+      category: row.category,
+      title,
+      ts: new Date(row.ts).getTime(),
+      hasImage: Boolean(normalizeImageUrl(row.image_url)),
+    });
+  }
+  const trending = computeTrending(docs, { windowHours, maxStories });
+
+  const ids = new Set();
+  for (const s of trending.stories) {
+    ids.add(s.leadId);
+    for (const i of s.itemIds) ids.add(i);
+  }
+  let byId = new Map();
+  if (ids.size > 0) {
+    const r = await pool.query(
+      `SELECT ${RELATED_SELECT} FROM articles WHERE id = ANY($1::bigint[])`,
+      [[...ids]],
+    );
+    byId = new Map(r.rows.map((row) => [Number(row.id), sanitizeArticle(row)]));
+  }
+  const stories = [];
+  for (const s of trending.stories) {
+    const lead = byId.get(s.leadId);
+    if (!lead) continue; // removida pela limpeza entre as duas consultas
+    stories.push({
+      rank: stories.length + 1,
+      sourceCount: s.sourceCount,
+      articleCount: s.articleCount,
+      category: lead.category || s.category,
+      keywords: s.keywords,
+      newestAt: new Date(s.newestAt).toISOString(),
+      lead,
+      items: s.itemIds.map((i) => byId.get(i)).filter(Boolean),
+    });
+  }
+  return {
+    generatedAt: new Date().toISOString(),
+    windowHours: trending.windowHours,
+    analyzed: trending.analyzed,
+    stories,
+    topics: trending.topics,
+  };
+}
+
+export async function getTrending({ hours = 24, limit = 12 } = {}) {
+  const windowHours = Math.min(Math.max(Math.round(hours) || 24, 3), 72);
+  const maxStories = Math.min(Math.max(Math.round(limit) || 12, 1), 30);
+  const key = `${windowHours}:${maxStories}`;
+  const cached = trendingCache.get(key);
+  if (cached && Date.now() - cached.at < TRENDING_TTL_MS) return cached.data;
+  let loading = trendingLoading.get(key);
+  if (!loading) {
+    loading = loadTrending(windowHours, maxStories)
+      .then((data) => {
+        trendingCache.set(key, { at: Date.now(), data });
+        return data;
+      })
+      .finally(() => trendingLoading.delete(key));
+    trendingLoading.set(key, loading);
+  }
+  try {
+    return await loading;
+  } catch (err) {
+    if (cached) return cached.data; // serve o cache antigo se o banco falhar
+    throw err;
+  }
 }
