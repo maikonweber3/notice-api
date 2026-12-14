@@ -5,7 +5,8 @@ import {
   getTrending,
   getStats,
 } from "../repositories/articlesRepository.js";
-import { listSources } from "../repositories/sourcesRepository.js";
+import { listSourceHealthRows, listSources } from "../repositories/sourcesRepository.js";
+import { classifySource, sortByStatus, summarize } from "../utils/sourceHealth.js";
 import { config } from "../config.js";
 import { ensureDefaultSources, runIngestion } from "../services/ingestionService.js";
 import { runArticleCleanup } from "../services/cleanupService.js";
@@ -103,6 +104,32 @@ export async function registerRoutes(app) {
     const active = request.query.active ?? true;
     const items = await listSources({ active, category: request.query.category });
     return { items };
+  });
+
+  let sourceHealthCache = null;
+  app.get("/sources/health", {
+    schema: {
+      tags: ["Sources"],
+      description:
+        "Saúde das fontes: resultado da última coleta de cada feed ativo (ok, desatualizada, vazia, erro, pendente) e volume de artigos (cache de 60 s)",
+    },
+  }, async (request, reply) => {
+    const now = Date.now();
+    if (!sourceHealthCache || now - sourceHealthCache.at > 60_000) {
+      try {
+        const rows = await listSourceHealthRows();
+        const items = sortByStatus(rows.map((row) => ({ ...row, status: classifySource(row, now) })));
+        sourceHealthCache = {
+          at: now,
+          data: { generatedAt: new Date(now).toISOString(), summary: summarize(items), items },
+        };
+      } catch (error) {
+        if (!sourceHealthCache) throw error;
+        request.log.warn({ err: error }, "sources/health: servindo cache antigo");
+      }
+    }
+    reply.header("Cache-Control", "public, max-age=60");
+    return sourceHealthCache.data;
   });
 
   app.get("/articles", {

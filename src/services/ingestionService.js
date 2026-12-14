@@ -2,7 +2,8 @@ import { scrapeRss } from "../scrapers/rssScraper.js";
 import { scrapeHtml } from "../scrapers/htmlScraper.js";
 import { computeArticleHash } from "../utils/hash.js";
 import { insertArticles, fillMissingArticleImages } from "../repositories/articlesRepository.js";
-import { deactivateSources, listSources, upsertSources } from "../repositories/sourcesRepository.js";
+import { deactivateSources, listSources, recordSourceCheck, upsertSources } from "../repositories/sourcesRepository.js";
+import { newestItemDate, sanitizeErrorMessage } from "../utils/sourceHealth.js";
 import { defaultSources, retiredSources } from "../sources/catalog.js";
 import { sanitizePlainText, toPlainTextOrNull } from "../utils/plainText.js";
 import { runArticleCleanup } from "./cleanupService.js";
@@ -21,6 +22,7 @@ export async function runIngestion({ category } = {}) {
   const failures = [];
 
   for (const source of sources) {
+    const startedAt = Date.now();
     try {
       let rows = [];
       if (source.sourceType === "rss") {
@@ -59,8 +61,20 @@ export async function runIngestion({ category } = {}) {
       processedSources += 1;
       collected += normalized.length;
       inserted += result.inserted;
+      await recordSourceCheck(source.id, {
+        ok: true,
+        itemCount: normalized.length,
+        insertedCount: result.inserted,
+        newestItemAt: newestItemDate(normalized),
+        durationMs: Date.now() - startedAt,
+      });
     } catch (error) {
       failures.push({ source: source.sourceUrl, message: error.message });
+      await recordSourceCheck(source.id, {
+        ok: false,
+        error: sanitizeErrorMessage(error.message),
+        durationMs: Date.now() - startedAt,
+      });
     }
   }
 
